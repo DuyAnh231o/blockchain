@@ -11,6 +11,12 @@ pragma solidity ^0.8.20;
  *        - Đạt mục tiêu  -> chủ dự án rút toàn bộ tiền.
  *        - Không đạt     -> mỗi người đóng góp tự rút lại tiền của mình (hoàn tiền).
  *
+ * Chức năng bổ sung:
+ *   - Sửa chiến dịch: chủ dự án đổi tiêu đề/mô tả khi chiến dịch còn hạn.
+ *     (Không cho đổi mục tiêu và thời hạn để bảo vệ người đã đóng góp.)
+ *   - Hủy chiến dịch: chủ dự án hủy khi còn hạn, mọi người được hoàn tiền đầy đủ.
+ *   - Rút khoản đã góp: người đóng góp rút lại tiền của mình khi chiến dịch còn hạn.
+ *
  * Lưu ý khi test: thời hạn tính bằng PHÚT để dễ thử. Khi làm sản phẩm thật
  * có thể đổi thành ngày (days).
  */
@@ -29,6 +35,7 @@ contract Crowdfunding {
         uint256 deadline;        // thời điểm kết thúc (giây, kiểu Unix timestamp)
         uint256 raised;          // tổng tiền đã gom (wei)
         bool withdrawn;          // chủ dự án đã rút tiền chưa
+        bool cancelled;          // chiến dịch đã bị chủ dự án hủy chưa
     }
 
     // Danh sách tất cả chiến dịch. Chỉ số trong mảng chính là id của chiến dịch.
@@ -51,6 +58,9 @@ contract Crowdfunding {
     event Donated(uint256 indexed id, address indexed donor, uint256 amount);
     event Withdrawn(uint256 indexed id, address indexed owner, uint256 amount);
     event Refunded(uint256 indexed id, address indexed donor, uint256 amount);
+    event CampaignUpdated(uint256 indexed id, string title, string description);
+    event CampaignCancelled(uint256 indexed id);
+    event DonationCancelled(uint256 indexed id, address indexed donor, uint256 amount);
 
     // ============================================================
     // PHẦN 3: MODIFIER (kiểm tra điều kiện dùng chung)
@@ -89,7 +99,8 @@ contract Crowdfunding {
                 goal: _goal,
                 deadline: deadline,
                 raised: 0,
-                withdrawn: false
+                withdrawn: false,
+                cancelled: false
             })
         );
 
@@ -106,6 +117,7 @@ contract Crowdfunding {
     function donate(uint256 _id) public payable campaignExists(_id) {
         Campaign storage c = campaigns[_id];
 
+        require(!c.cancelled, "Chien dich da bi huy");
         require(block.timestamp < c.deadline, "Chien dich da het han");
         require(msg.value > 0, "Phai gui so tien lon hon 0");
 
@@ -123,6 +135,7 @@ contract Crowdfunding {
         Campaign storage c = campaigns[_id];
 
         require(msg.sender == c.owner, "Chi chu chien dich moi duoc rut");
+        require(!c.cancelled, "Chien dich da bi huy");
         require(block.timestamp >= c.deadline, "Chien dich chua het han");
         require(c.raised >= c.goal, "Chua dat muc tieu");
         require(!c.withdrawn, "Da rut tien roi");
@@ -148,8 +161,12 @@ contract Crowdfunding {
     function refund(uint256 _id) public campaignExists(_id) {
         Campaign storage c = campaigns[_id];
 
-        require(block.timestamp >= c.deadline, "Chien dich chua het han");
-        require(c.raised < c.goal, "Chien dich da dat muc tieu, khong hoan tien");
+        // Chiến dịch bị hủy: hoàn tiền ngay, không cần chờ hết hạn.
+        // Chiến dịch bình thường: phải hết hạn và không đạt mục tiêu.
+        if (!c.cancelled) {
+            require(block.timestamp >= c.deadline, "Chien dich chua het han");
+            require(c.raised < c.goal, "Chien dich da dat muc tieu, khong hoan tien");
+        }
 
         uint256 amount = contributions[_id][msg.sender];
         require(amount > 0, "Ban khong co khoan dong gop nao");
@@ -161,6 +178,66 @@ contract Crowdfunding {
         require(ok, "Hoan tien that bai");
 
         emit Refunded(_id, msg.sender, amount);
+    }
+
+    // ============================================================
+    // PHẦN 7B: SỬA / HỦY CHIẾN DỊCH, RÚT KHOẢN ĐÃ GÓP
+    // ============================================================
+
+    // Chủ dự án sửa tiêu đề và mô tả (chỉ khi chiến dịch còn hạn và chưa bị hủy).
+    // Cố ý KHÔNG cho sửa mục tiêu/thời hạn: nếu được đổi sau khi đã có người góp
+    // thì chủ dự án có thể hạ mục tiêu để rút tiền, gây bất lợi cho người đóng góp.
+    function editCampaign(
+        uint256 _id,
+        string memory _title,
+        string memory _description
+    ) public campaignExists(_id) {
+        Campaign storage c = campaigns[_id];
+
+        require(msg.sender == c.owner, "Chi chu chien dich moi duoc sua");
+        require(!c.cancelled, "Chien dich da bi huy");
+        require(block.timestamp < c.deadline, "Chien dich da het han");
+        require(bytes(_title).length > 0, "Tieu de khong duoc de trong");
+
+        c.title = _title;
+        c.description = _description;
+
+        emit CampaignUpdated(_id, _title, _description);
+    }
+
+    // Chủ dự án hủy chiến dịch khi còn hạn. Sau khi hủy, mọi người đóng góp
+    // gọi refund() để nhận lại đầy đủ số tiền đã góp.
+    function cancelCampaign(uint256 _id) public campaignExists(_id) {
+        Campaign storage c = campaigns[_id];
+
+        require(msg.sender == c.owner, "Chi chu chien dich moi duoc huy");
+        require(!c.cancelled, "Chien dich da bi huy");
+        require(block.timestamp < c.deadline, "Chi huy duoc khi chien dich con han");
+
+        c.cancelled = true;
+
+        emit CampaignCancelled(_id);
+    }
+
+    // Người đóng góp rút lại toàn bộ khoản đã góp khi chiến dịch còn hạn.
+    // (Chiến dịch đã bị hủy thì dùng refund() thay thế.)
+    function cancelDonation(uint256 _id) public campaignExists(_id) {
+        Campaign storage c = campaigns[_id];
+
+        require(!c.cancelled, "Chien dich da bi huy, hay dung refund");
+        require(block.timestamp < c.deadline, "Chien dich da het han");
+
+        uint256 amount = contributions[_id][msg.sender];
+        require(amount > 0, "Ban khong co khoan dong gop nao");
+
+        // Cập nhật trạng thái TRƯỚC khi gửi tiền
+        contributions[_id][msg.sender] = 0;
+        c.raised -= amount;
+
+        (bool ok, ) = payable(msg.sender).call{value: amount}("");
+        require(ok, "Rut khoan dong gop that bai");
+
+        emit DonationCancelled(_id, msg.sender, amount);
     }
 
     // ============================================================
@@ -184,11 +261,12 @@ contract Crowdfunding {
             uint256 goal,
             uint256 deadline,
             uint256 raised,
-            bool withdrawn
+            bool withdrawn,
+            bool cancelled
         )
     {
         Campaign storage c = campaigns[_id];
-        return (c.owner, c.title, c.description, c.goal, c.deadline, c.raised, c.withdrawn);
+        return (c.owner, c.title, c.description, c.goal, c.deadline, c.raised, c.withdrawn, c.cancelled);
     }
 
     // Thời gian còn lại (giây). Trả về 0 nếu đã hết hạn.
@@ -204,6 +282,9 @@ contract Crowdfunding {
     function getStatus(uint256 _id) public view campaignExists(_id) returns (string memory) {
         Campaign storage c = campaigns[_id];
 
+        if (c.cancelled) {
+            return "Da bi huy - co the hoan tien";
+        }
         if (block.timestamp < c.deadline) {
             return "Dang gay quy";
         }

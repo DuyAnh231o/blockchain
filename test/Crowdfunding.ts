@@ -289,4 +289,201 @@ describe("Crowdfunding", function () {
       expect(await crowd.getStatus(0)).to.equal("Thanh cong - da rut tien");
     });
   });
+
+  // ============================================================
+  // 6. SỬA CHIẾN DỊCH
+  // ============================================================
+  describe("editCampaign", function () {
+    it("Chu du an sua duoc tieu de va mo ta, phat su kien", async function () {
+      const { crowd } = await networkHelpers.loadFixture(campaignFixture);
+
+      await expect(crowd.editCampaign(0, "Tieu de moi", "Mo ta moi"))
+        .to.emit(crowd, "CampaignUpdated")
+        .withArgs(0, "Tieu de moi", "Mo ta moi");
+
+      const c = await crowd.getCampaign(0);
+      expect(c.title).to.equal("Tieu de moi");
+      expect(c.description).to.equal("Mo ta moi");
+      // Muc tieu khong bi thay doi
+      expect(c.goal).to.equal(GOAL);
+    });
+
+    it("Tu choi khi khong phai chu du an", async function () {
+      const { crowd, stranger } = await networkHelpers.loadFixture(campaignFixture);
+      await expect(
+        crowd.connect(stranger).editCampaign(0, "Hack", "Hack"),
+      ).to.be.revertedWith("Chi chu chien dich moi duoc sua");
+    });
+
+    it("Tu choi khi tieu de rong", async function () {
+      const { crowd } = await networkHelpers.loadFixture(campaignFixture);
+      await expect(crowd.editCampaign(0, "", "Mo ta")).to.be.revertedWith(
+        "Tieu de khong duoc de trong"
+        ,
+      );
+    });
+
+    it("Tu choi khi chien dich da het han", async function () {
+      const { crowd } = await networkHelpers.loadFixture(campaignFixture);
+      await networkHelpers.time.increase(DURATION_SECONDS + 1);
+
+      await expect(crowd.editCampaign(0, "Moi", "Moi")).to.be.revertedWith(
+        "Chien dich da het han",
+      );
+    });
+
+    it("Tu choi khi chien dich da bi huy", async function () {
+      const { crowd } = await networkHelpers.loadFixture(campaignFixture);
+      await crowd.cancelCampaign(0);
+
+      await expect(crowd.editCampaign(0, "Moi", "Moi")).to.be.revertedWith(
+        "Chien dich da bi huy",
+      );
+    });
+  });
+
+  // ============================================================
+  // 7. HỦY CHIẾN DỊCH
+  // ============================================================
+  describe("cancelCampaign", function () {
+    it("Chu du an huy duoc chien dich, phat su kien va doi trang thai", async function () {
+      const { crowd } = await networkHelpers.loadFixture(campaignFixture);
+
+      expect((await crowd.getCampaign(0)).cancelled).to.equal(false);
+
+      await expect(crowd.cancelCampaign(0))
+        .to.emit(crowd, "CampaignCancelled")
+        .withArgs(0);
+
+      expect((await crowd.getCampaign(0)).cancelled).to.equal(true);
+      expect(await crowd.getStatus(0)).to.equal("Da bi huy - co the hoan tien");
+    });
+
+    it("Tu choi khi khong phai chu du an", async function () {
+      const { crowd, stranger } = await networkHelpers.loadFixture(campaignFixture);
+      await expect(crowd.connect(stranger).cancelCampaign(0)).to.be.revertedWith(
+        "Chi chu chien dich moi duoc huy",
+      );
+    });
+
+    it("Tu choi khi chien dich da het han", async function () {
+      const { crowd } = await networkHelpers.loadFixture(campaignFixture);
+      await networkHelpers.time.increase(DURATION_SECONDS + 1);
+
+      await expect(crowd.cancelCampaign(0)).to.be.revertedWith(
+        "Chi huy duoc khi chien dich con han",
+      );
+    });
+
+    it("Tu choi khi huy lan thu hai", async function () {
+      const { crowd } = await networkHelpers.loadFixture(campaignFixture);
+      await crowd.cancelCampaign(0);
+
+      await expect(crowd.cancelCampaign(0)).to.be.revertedWith(
+        "Chien dich da bi huy",
+      );
+    });
+
+    it("Khong cho dong gop sau khi chien dich bi huy", async function () {
+      const { crowd, donor1 } = await networkHelpers.loadFixture(campaignFixture);
+      await crowd.cancelCampaign(0);
+
+      await expect(
+        crowd.connect(donor1).donate(0, { value: ethers.parseEther("1") }),
+      ).to.be.revertedWith("Chien dich da bi huy");
+    });
+
+    it("Khong cho rut tien sau khi huy, du da dat muc tieu", async function () {
+      const { crowd, donor1, donor2 } =
+        await networkHelpers.loadFixture(campaignFixture);
+      await fundToGoal(crowd, donor1, donor2);
+      await crowd.cancelCampaign(0);
+      await networkHelpers.time.increase(DURATION_SECONDS + 1);
+
+      await expect(crowd.withdraw(0)).to.be.revertedWith("Chien dich da bi huy");
+    });
+
+    it("Nguoi dong gop duoc hoan tien day du ngay sau khi huy", async function () {
+      const { crowd, donor1, donor2 } =
+        await networkHelpers.loadFixture(campaignFixture);
+      await fundToGoal(crowd, donor1, donor2); // da dat muc tieu
+      await crowd.cancelCampaign(0); // huy khi con han
+
+      // Hoan tien ngay, khong can cho het han, du da dat muc tieu
+      const before = await ethers.provider.getBalance(donor1.address);
+      await expect(crowd.connect(donor1).refund(0)).to.emit(crowd, "Refunded");
+      const after = await ethers.provider.getBalance(donor1.address);
+      expect(after - before).to.be.greaterThan(ethers.parseEther("0.99"));
+
+      await crowd.connect(donor2).refund(0);
+
+      // Hop dong da tra het tien
+      const crowdAddress = await crowd.getAddress();
+      expect(await ethers.provider.getBalance(crowdAddress)).to.equal(0n);
+    });
+  });
+
+  // ============================================================
+  // 8. RÚT KHOẢN ĐÃ GÓP (khi chiến dịch còn hạn)
+  // ============================================================
+  describe("cancelDonation", function () {
+    it("Nguoi dong gop rut lai khoan da gop khi con han", async function () {
+      const { crowd, donor1 } = await networkHelpers.loadFixture(campaignFixture);
+      const amount = ethers.parseEther("1");
+      await crowd.connect(donor1).donate(0, { value: amount });
+
+      const before = await ethers.provider.getBalance(donor1.address);
+      await expect(crowd.connect(donor1).cancelDonation(0))
+        .to.emit(crowd, "DonationCancelled")
+        .withArgs(0, donor1.address, amount);
+      const after = await ethers.provider.getBalance(donor1.address);
+
+      expect(after - before).to.be.greaterThan(ethers.parseEther("0.99"));
+      expect(await crowd.contributions(0, donor1.address)).to.equal(0n);
+      expect((await crowd.getCampaign(0)).raised).to.equal(0n);
+    });
+
+    it("Khong anh huong khoan dong gop cua nguoi khac", async function () {
+      const { crowd, donor1, donor2 } =
+        await networkHelpers.loadFixture(campaignFixture);
+      await crowd.connect(donor1).donate(0, { value: ethers.parseEther("1") });
+      await crowd.connect(donor2).donate(0, { value: ethers.parseEther("0.5") });
+
+      await crowd.connect(donor1).cancelDonation(0);
+
+      expect(await crowd.contributions(0, donor2.address)).to.equal(
+        ethers.parseEther("0.5"),
+      );
+      expect((await crowd.getCampaign(0)).raised).to.equal(
+        ethers.parseEther("0.5"),
+      );
+    });
+
+    it("Tu choi khi khong co khoan dong gop", async function () {
+      const { crowd, stranger } = await networkHelpers.loadFixture(campaignFixture);
+      await expect(crowd.connect(stranger).cancelDonation(0)).to.be.revertedWith(
+        "Ban khong co khoan dong gop nao",
+      );
+    });
+
+    it("Tu choi khi chien dich da het han", async function () {
+      const { crowd, donor1 } = await networkHelpers.loadFixture(campaignFixture);
+      await crowd.connect(donor1).donate(0, { value: ethers.parseEther("1") });
+      await networkHelpers.time.increase(DURATION_SECONDS + 1);
+
+      await expect(crowd.connect(donor1).cancelDonation(0)).to.be.revertedWith(
+        "Chien dich da het han",
+      );
+    });
+
+    it("Tu choi khi chien dich da bi huy (dung refund)", async function () {
+      const { crowd, donor1 } = await networkHelpers.loadFixture(campaignFixture);
+      await crowd.connect(donor1).donate(0, { value: ethers.parseEther("1") });
+      await crowd.cancelCampaign(0);
+
+      await expect(crowd.connect(donor1).cancelDonation(0)).to.be.revertedWith(
+        "Chien dich da bi huy, hay dung refund",
+      );
+    });
+  });
 });
