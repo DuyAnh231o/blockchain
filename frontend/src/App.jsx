@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BrowserProvider, Contract, formatEther, parseEther } from "ethers";
+import { BrowserProvider, Contract, formatEther, isAddress, parseEther } from "ethers";
 import { ABI, CHAIN_ID, CONTRACT_ADDRESS, NETWORK_PARAMS } from "./contract";
 import "./App.css";
 
@@ -287,6 +287,15 @@ export default function App() {
       const signer = await provider.getSigner();
       const address = await signer.getAddress();
       setAccount(address);
+
+      // Địa chỉ hợp đồng trong contract.js phải là một địa chỉ hợp lệ (0x + 40 ký tự)
+      if (typeof CONTRACT_ADDRESS !== "string" || !isAddress(CONTRACT_ADDRESS)) {
+        setNotice({
+          type: "error",
+          text: "Địa chỉ hợp đồng trong contract.js chưa đúng. Hãy dán địa chỉ hợp đồng (0x... gồm 42 ký tự, nằm trong dấu ngoặc kép) vào mục address của mạng đang chọn, và kiểm tra ACTIVE.",
+        });
+        return;
+      }
 
       // Kiểm tra hợp đồng còn tồn tại trên mạng này không
       const code = await provider.getCode(CONTRACT_ADDRESS);

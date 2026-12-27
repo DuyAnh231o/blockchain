@@ -1,16 +1,36 @@
-// Địa chỉ hợp đồng Crowdfunding đã triển khai trên mạng Hardhat cục bộ.
-// Khi triển khai lên Sepolia, đổi CONTRACT_ADDRESS và CHAIN_ID (11155111) ở đây.
-export const CONTRACT_ADDRESS = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
-
-export const CHAIN_ID = 31337;
-
-// Thông tin mạng để MetaMask tự thêm / chuyển mạng
-export const NETWORK_PARAMS = {
-  chainId: "0x7a69", // 31337 ở dạng hex
-  chainName: "Hardhat Local",
-  rpcUrls: ["http://127.0.0.1:8545"],
-  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+// Cấu hình các mạng. Chỉ cần đổi ACTIVE để chuyển mạng cho cả giao diện.
+const NETWORKS = {
+  // Mạng Hardhat chạy trên máy (npx hardhat node)
+  local: {
+    address: "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    chainId: 31337,
+    params: {
+      chainId: "0x7a69", // 31337 ở dạng hex
+      chainName: "Hardhat Local",
+      rpcUrls: ["http://127.0.0.1:8545"],
+      nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+    },
+  },
+  // Mạng thử nghiệm Sepolia (dán địa chỉ hợp đồng sau khi triển khai)
+  sepolia: {
+    address: "0xaFcf3F292cb79021f0C2D0b86bF68C09e96f8968",
+    chainId: 11155111,
+    params: {
+      chainId: "0xaa36a7", // 11155111 ở dạng hex
+      chainName: "Sepolia",
+      // MetaMask đã có sẵn Sepolia nên thường không dùng đến mục này
+      rpcUrls: ["https://ethereum-sepolia-rpc.publicnode.com"],
+      nativeCurrency: { name: "Sepolia Ether", symbol: "SepoliaETH", decimals: 18 },
+      blockExplorerUrls: ["https://sepolia.etherscan.io"],
+    },
+  },
 };
+
+// Đổi thành "local" khi chạy mạng cục bộ, "sepolia" khi demo trên testnet
+const ACTIVE = "sepolia";
+export const CONTRACT_ADDRESS = NETWORKS[ACTIVE].address;
+export const CHAIN_ID = NETWORKS[ACTIVE].chainId;
+export const NETWORK_PARAMS = NETWORKS[ACTIVE].params;
 
 // ABI rút gọn (dạng chữ) chỉ gồm các hàm và sự kiện giao diện cần dùng
 export const ABI = [
